@@ -64,6 +64,7 @@ function Wait-DshReady([string]$Origin, [int]$TimeoutSec = 30) {
         Start-Sleep -Milliseconds 800
     }
     Write-Fail "连不上 $Origin，或 wechat-bridge 插件没启用。"
+    Write-Host "    如果返回 401：DSH 0.2.3+ 给路由加了鉴权，插件旧代码需要重启 DSH；远端访问要带浏览器 cookie。" -ForegroundColor Gray
     Write-Host "    1) 先启动/重启 DSH Desktop" -ForegroundColor Gray
     Write-Host "    2) 确认插件行 include:wechat-bridge 是 active（插件管理器）" -ForegroundColor Gray
     throw "DSH 不可达：$Origin"

@@ -18,6 +18,30 @@
                                               任意 agent 会话
 ```
 
+## 与 DSH 版本的兼容
+
+| DSH | 状态 | 说明 |
+|---|---|---|
+| 0.2.1-rc.2 | 可用 | 之前的版本 |
+| **0.2.3-alpha.4** | **可用（0.4.0 起）** | 两处兼容改动见下 |
+
+0.2.3 带来的两处变化，0.4.0 已适配：
+
+1. **更严格的 YAML 解析**：patch 里出现重复键会让整个 bundle 被跳过
+   （`failed to parse overlay … Map keys must be unique`）。已修复，并加了离线门禁
+   `node scripts/validate-patches.mjs`（和 DSH 用同一个 `yaml` 解析器，能复现同一条报错）。
+2. **Web 路由默认要鉴权**：`webServer.register` 的 route 现在接受
+   `auth: 'anonymous' | 'required' | 'deny' | (request) => policy`，默认 `required`。
+   本插件的路由按用途声明：
+   | 路由 | 策略 | 原因 |
+   |---|---|---|
+   | `POST /wechat/webhook` | `anonymous` | 外部微信网关没有浏览器 cookie，靠 `sharedSecret` / 公众号签名自校验 |
+   | `GET /wechat/webhook/status` | 本机匿名、远端 required | 只读诊断 |
+   | `/wechat/api/*`（面板） | 本机匿名、远端 required | 面板动作会改配置，仍保留原有的 loopback 校验 |
+
+> 升级后第一次需要**重启 DSH**：新版对 `link:` bundle 报 `restart-required`
+> （`module-comparison`），重启后才加载新代码。
+
 ## 个人微信（hook）
 
 个人微信没有公开 API，链路一定是「微信客户端 → 本机 hook 服务 → 插件」：

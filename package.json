@@ -1,6 +1,6 @@
 {
   "name": "dsh-wechat-bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "微信接入桥接插件：Webhook / 公众号 / 企微群机器人 / 个人微信 hook（主动轮询）+ wechat_* 工具 + 每会话自动回复 agent + 一键管理面板",
   "type": "module",
   "private": true,
@@ -37,7 +37,8 @@
     "test:inject": "node scripts/test-inject.mjs",
     "test": "node scripts/selftest.mjs && node scripts/test-hook-gateway.mjs && node scripts/test-hook-integration.mjs && node scripts/test-inject.mjs",
     "test:detect": "node scripts/test-detect-resolve.mjs",
-    "setup:hook": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-hook.ps1"
+    "setup:hook": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-hook.ps1",
+    "validate:patches": "node scripts/validate-patches.mjs"
   },
   "dsh": {
     "bundle": {

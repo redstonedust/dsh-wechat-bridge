@@ -22,7 +22,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
-import { createPanel, mergeDeep, readOverride, OVERRIDE_FILE } from './lib/panel.js'
+import { createPanel, mergeDeep, readOverride, loopbackOrRequired, OVERRIDE_FILE } from './lib/panel.js'
 
 /** 插件行名。 */
 export const name = 'wechat-bridge'
@@ -1719,6 +1719,8 @@ export function apply(ctx, config) {
     scoped.effect(() => server.register({
       kind: 'exact',
       path,
+      // 外部微信网关没有浏览器 cookie：走匿名，由 sharedSecret / 公众号签名自校验
+      auth: 'anonymous',
       handler: async (req, res) => {
         try {
           const url = new URL(req.url ?? path, 'http://localhost')
@@ -1803,6 +1805,8 @@ export function apply(ctx, config) {
     scoped.effect(() => server.register({
       kind: 'exact',
       path: STATUS_PATH,
+      // 状态只读：本机脚本/面板匿名，远端要登录
+      auth: loopbackOrRequired,
       handler: async (_req, res) => {
         sendJson(res, 200, {
           ok: true,

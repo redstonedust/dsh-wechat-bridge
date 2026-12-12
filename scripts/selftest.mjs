@@ -29,8 +29,28 @@ rmSync(STATE_FILE, { force: true })
 const OVERRIDE_FILE = join(tmpdir(), `wechat-bridge-selftest-override-${process.pid}.json`)
 rmSync(OVERRIDE_FILE, { force: true })
 
-const DSH_MODULES = 'file:///C:/Users/han/AppData/Local/Programs/DSH%20Desktop/resources/app/node_modules/@deepseek-ai/dsh-tools/lib/index.js'
-const tools = await import(DSH_MODULES)
+/* 找得到哪一份 @deepseek-ai/dsh-tools 就用哪一份做校验：
+   新版 DSH 的包在 app.asar 里（Node 不能直接 import），所以优先用 profile 里提升的那份。 */
+const toolsCandidates = [
+  process.env.USERPROFILE && `${process.env.USERPROFILE}\\.dsh\\profiles\\node_modules\\@deepseek-ai\\dsh-tools\\lib\\index.js`,
+  process.env.USERPROFILE && `${process.env.USERPROFILE}\\.dsh\\profiles\\desktop\\node_modules\\@deepseek-ai\\dsh-tools\\lib\\index.js`,
+  'C:\\Users\\han\\AppData\\Local\\Programs\\DSH Desktop\\resources\\app\\node_modules\\@deepseek-ai\\dsh-tools\\lib\\index.js',
+].filter(Boolean)
+let tools
+let toolsFrom = ''
+for (const candidate of toolsCandidates) {
+  try {
+    const { existsSync } = await import('node:fs')
+    if (!existsSync(candidate)) continue
+    tools = await import(pathToFileURL(candidate).href)
+    toolsFrom = candidate
+    break
+  } catch { /* 换下一份 */ }
+}
+if (!tools) {
+  console.error('找不到 @deepseek-ai/dsh-tools，无法做 schema 校验；跑不了离线自检')
+  process.exit(1)
+}
 
 const { apply, name, inject } = await import(pathToFileURL(new URL('../index.js', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')).href)
 
@@ -175,6 +195,7 @@ globalThis.fetch = async (url, init) => {
   return { ok: true, status: 200, text: async () => 'ok', json: async () => ({ errcode: 0 }) }
 }
 
+console.log(`\n校验用 dsh-tools: ${toolsFrom}`)
 console.log(`\n[1] 激活 ${name}（inject=${JSON.stringify(inject)}）`)
 const ctx = makeCtx(services)
 await check('apply() 不抛异常', () => apply(ctx, {
