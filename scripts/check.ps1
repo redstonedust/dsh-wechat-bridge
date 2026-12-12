@@ -30,21 +30,21 @@ try {
     Write-Host 'wechat-bridge 体检' -ForegroundColor Magenta
     Write-Host ''
 
-    Write-Step '1/8 语法'
+    Write-Step '1/9 语法'
     node --check index.js
     if ($LASTEXITCODE -ne 0) { Write-Fail 'index.js 语法错误'; $failed++ } else { Write-Ok 'index.js 语法通过' }
 
-    Write-Step '2/8 离线自检'
+    Write-Step '2/9 离线自检'
     node scripts/selftest.mjs | Select-Object -Last 3
     if ($LASTEXITCODE -ne 0) { Write-Fail 'selftest 未通过'; $failed++ } else { Write-Ok 'selftest 通过' }
 
-    Write-Step '3/8 hook 网关与全链路'
+    Write-Step '3/9 hook 网关与全链路'
     node scripts/test-hook-gateway.mjs | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) { Write-Fail 'hook-gateway 契约测试未通过'; $failed++ } else { Write-Ok 'hook-gateway 契约测试通过' }
     node scripts/test-hook-integration.mjs | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) { Write-Fail 'hook 全链路集成测试未通过'; $failed++ } else { Write-Ok 'hook 全链路集成测试通过' }
 
-    Write-Step '4/8 native 注入器（有编译产物才跑）'
+    Write-Step '4/9 native 注入器（有编译产物才跑）'
     $injector = Join-Path $root 'native\build\wechat-inject.exe'
     if (Test-Path $injector) {
         powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'native\test-inject.ps1') | Select-Object -Last 3
@@ -55,19 +55,29 @@ try {
         Write-Warn '没有 native/build/wechat-inject.exe（先跑 native/build.ps1）；跳过'
     }
 
-    Write-Step '5/8 版本适配（探测 + DLL 解析 + 一键脚本）'
+    Write-Step '5/10 自研 hook（读：内存抓页 / 发：模拟输入）'
+    if (Test-Path (Join-Path $root 'native\build\memscan.exe')) {
+        powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'native\test-carve.ps1') | Select-Object -Last 2
+        if ($LASTEXITCODE -ne 0) { Write-Fail '自研 hook 读半边自测未通过'; $failed++ } else { Write-Ok '自研 hook 读半边通过' }
+        powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'native\test-winput.ps1') | Select-Object -Last 2
+        if ($LASTEXITCODE -ne 0) { Write-Fail '自研 hook 发半边自测未通过'; $failed++ } else { Write-Ok '自研 hook 发半边通过' }
+    } else {
+        Write-Warn '没有 native/build/memscan.exe（先跑 native/build.ps1）；跳过自研 hook 自测'
+    }
+
+    Write-Step '6/10 版本适配（探测 + DLL 解析 + 一键脚本）'
     node scripts/test-detect-resolve.mjs | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) { Write-Fail '版本适配测试未通过'; $failed++ } else { Write-Ok '版本适配测试通过' }
     powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\test-setup-hook.ps1') | Select-Object -Last 2
     if ($LASTEXITCODE -ne 0) { Write-Fail 'setup-hook 自测未通过'; $failed++ } else { Write-Ok 'setup-hook 自测通过' }
 
-    Write-Step '6/8 preset 一致性'
+    Write-Step '7/10 preset 一致性'
     node scripts/build-preset.mjs --check
     if ($LASTEXITCODE -ne 0) { Write-Fail 'preset patch 与人格 md 不一致（跑 node scripts/build-preset.mjs）'; $failed++ }
     else { Write-Ok 'preset patch 与人格 md 一致' }
 
     if (-not $SkipOnline) {
-        Write-Step '7/8 线上状态'
+        Write-Step '8/10 线上状态'
         $originValue = Get-DshOrigin -Origin $Origin
         $status = Get-BridgeStatus -Origin $originValue
         if ($null -eq $status) {
@@ -83,7 +93,7 @@ try {
             if ($status.counters.errors -gt 0) { Write-Warn "已有 $($status.counters.errors) 次错误（不一定是问题，占位凭据也会计数）" }
         }
     } else {
-        Write-Step '7/8 线上状态（已跳过）'
+        Write-Step '8/10 线上状态（已跳过）'
     }
 } finally {
     Pop-Location

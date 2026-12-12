@@ -20,7 +20,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import { createPanel, mergeDeep, readOverride, OVERRIDE_FILE } from './lib/panel.js'
 
@@ -100,6 +100,10 @@ const DEFAULTS = {
     resolveScript: './native/resolve-hook-dll.mjs',
     /** hook DLL 仓库目录（放 sdk-<版本>.dll 或 hook-catalog.json）。 */
     dllDir: './native/hook-dlls',
+    /** 自研 hook 的「读」半边：内存里找明文 SQLite 页的扫描器。 */
+    scanPath: './native/build/memscan.exe',
+    /** 每次命中 dump 多少页（给 sqlcarve 拼库用）。 */
+    scanPages: 8,
   },
   hook: {
     /** hook 服务基地址，例如 http://127.0.0.1:8788（gateway/hook-gateway.mjs 默认就是这个）。 */
@@ -1237,6 +1241,65 @@ export function apply(ctx, config) {
     return { ...result, dll, launched, service, ...(detected ? { detected } : {}), ...(resolved ? { resolved } : {}) }
   }
 
+  // ── 自研 hook「读」半边：在目标进程里找明文 SQLite 页 ────────────────────
+  // 说明：Weixin 4.x 把 SQLite+SQLCipher 静态链进 Weixin.dll，没有可 hook 的导出符号；
+  // 但页缓里必然是明文页。这个动作把「扫描 + 拼库」跑在**插件宿主**里（它的完整性级别
+  // 通常足够读微信），而不是跑在外部低权限 shell 里。
+  const scanFile = () => resolvePluginPath(cfg.inject.scanPath)
+  const carveFile = () => resolvePluginPath('./native/sqlcarve.mjs')
+
+  const scanTarget = async (options = {}) => {
+    const scanner = scanFile()
+    if (!scanner || !existsSync(scanner)) {
+      return { ok: false, code: 'scanner-missing', message: `找不到扫描器：${scanner}（先跑 native/build.ps1）` }
+    }
+    const processName = String(options.processName ?? cfg.inject.processName ?? 'Weixin.exe')
+    const workDir = join(tmpdir(), 'wechat-bridge-scan')
+    ensureDir(workDir)
+    const dumpPath = join(workDir, `dump-${Date.now()}.bin`)
+    const pages = Math.max(1, Math.min(64, Number(options.pages ?? cfg.inject.scanPages) || 8))
+    let scan
+    try {
+      const outcome = await runFile(scanner, ['--process', processName, '--json', '--dump', dumpPath, '--window', String(pages)], 120000)
+      const line = String(outcome.stdout ?? '').split('\n').map((item) => item.trim()).filter(Boolean).pop() ?? ''
+      scan = JSON.parse(line)
+    } catch (error) {
+      return { ok: false, code: 'scan-failed', message: String(error?.message ?? error).slice(0, 300) }
+    }
+    if (!scan.ok) {
+      const message = scan.code === 'open-process-failed'
+        ? `${processName} 打不开（OpenProcess 失败，通常是权限/完整性级别不够：换个以管理员身份启动的宿主，或先登录微信）`
+        : scan.code === 'process-not-found'
+          ? `没找到进程 ${processName}（微信没启动？）`
+          : `扫描失败：${scan.code ?? 'unknown'}`
+      state.scan = { at: Date.now(), processName, ok: false, code: String(scan.code ?? ''), message }
+      persist()
+      return { ok: false, code: scan.code ?? 'scan-failed', message, scan }
+    }
+    let carved
+    if (scan.headers > 0 && existsSync(dumpPath) && existsSync(carveFile())) {
+      try {
+        const outcome = await runFile(process.execPath, [carveFile(), '--dump', dumpPath, '--json'], 60000)
+        const line = String(outcome.stdout ?? '').split('\n').map((item) => item.trim()).filter(Boolean).pop() ?? ''
+        carved = JSON.parse(line)
+      } catch (error) {
+        debug(`carve failed: ${error?.message ?? error}`)
+      }
+    }
+    state.scan = {
+      at: Date.now(),
+      processName,
+      ok: true,
+      headers: scan.headers,
+      regions: scan.regions,
+      scannedBytes: scan.scannedBytes,
+      carvedPages: carved?.pages ?? 0,
+      tables: Array.isArray(carved?.tables) ? carved.tables.map((table) => table.name).slice(0, 20) : [],
+    }
+    persist()
+    return { ok: true, processName, ...state.scan, dumpPath, carved }
+  }
+
   const hookStatus = () => ({
     kind: cfg.kind,
     configured: hookReady(),
@@ -2339,8 +2402,10 @@ export function apply(ctx, config) {
     name: 'wechat_hook',
     description: '个人微信 hook 的运行控制：status=看状态，start/stop=开关主动轮询，poll=立刻拉一次，reset-cursor=把游标归零（下次从最新开始）。只在 kind=hook 时有意义。',
     parameters: {
-      action: { type: 'string', required: true, enum: ['status', 'start', 'stop', 'poll', 'reset-cursor', 'inject'], description: '要做的动作；inject=把 hook DLL 注入微信进程（需要 native 注入器与匹配的 DLL）。' },
+      action: { type: 'string', required: true, enum: ['status', 'start', 'stop', 'poll', 'reset-cursor', 'inject', 'scan'], description: '要做的动作；inject=把 hook DLL 注入微信进程；scan=用自研内存扫描器在目标进程里找明文 SQLite 页（自研 hook 的读通道）。' },
       cursor: { type: 'string', description: 'reset-cursor 时可指定新游标；省略=从最新开始。' },
+      processName: { type: 'string', description: 'scan 时的目标进程名，默认 inject.processName。' },
+      pages: { type: 'integer', description: 'scan 时每个命中 dump 多少页，默认 inject.scanPages。' },
     },
     output: {
       schema: {
@@ -2395,6 +2460,18 @@ export function apply(ctx, config) {
       if (action === 'stop') {
         pollerStop()
         return { ok: true, ...base, running: false }
+      }
+      if (action === 'scan') {
+        const outcome = await scanTarget({ processName: args?.processName, pages: args?.pages })
+        return {
+          ok: outcome.ok === true,
+          ...base,
+          running: pollerStatus().running,
+          ...(outcome.headers !== undefined ? { accepted: Number(outcome.headers) || 0 } : {}),
+          ...(outcome.detail ? {} : {}),
+          ...(outcome.message ? { detail: String(outcome.message).slice(0, 300) } : {}),
+          ...(outcome.ok ? { detail: `扫到 ${outcome.headers} 个 SQLite 头 / ${outcome.carvedPages} 页可拼 / 表 ${(outcome.tables ?? []).length} 个` } : {}),
+        }
       }
       if (action === 'inject') {
         const outcome = await injectWechat()

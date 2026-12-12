@@ -56,7 +56,13 @@ $common = @('-O2', '-Wall', '-Wextra', '-static')
 $builds = @(
     [pscustomobject]@{ Out = 'wechat-inject.exe'; Src = 'wechat-inject.c'; Extra = @('-lshell32') },
     [pscustomobject]@{ Out = 'test-payload.dll';  Src = 'test-payload.c';  Extra = @('-shared', '-luser32') },
-    [pscustomobject]@{ Out = 'test-target.exe';   Src = 'test-target.c';   Extra = @() }
+    [pscustomobject]@{ Out = 'test-target.exe';   Src = 'test-target.c';   Extra = @() },
+    # 自研 hook 的「读」半边：在内存里找明文 SQLite 页
+    [pscustomobject]@{ Out = 'memscan.exe';            Src = 'memscan.c';            Extra = @('-municode') },
+    [pscustomobject]@{ Out = 'test-sqlite-target.exe'; Src = 'test-sqlite-target.c'; Extra = @('-municode') },
+    # 自研 hook 的「发」半边：把文本敲进任意窗口
+    [pscustomobject]@{ Out = 'winput.exe';             Src = 'winput.c';             Extra = @('-municode') },
+    [pscustomobject]@{ Out = 'test-input-target.exe';  Src = 'test-input-target.c';  Extra = @('-municode') }
 )
 
 foreach ($item in $builds) {
